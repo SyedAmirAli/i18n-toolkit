@@ -1,60 +1,131 @@
 # translation-extractor
 
-AST-based scanner that finds every translation key + default value in a React/Next.js project and writes them to a single JSON file. Point it at any project's `src/` directory.
+> AST-based command-line tool that scans any React / Next.js project for translation keys and diffs them against an existing translation resource file. Built to live next to a real codebase, not as a global black box.
 
-## What it extracts
+[![status: alpha](https://img.shields.io/badge/status-alpha-orange)](#roadmap)
+[![node](https://img.shields.io/badge/node-%E2%89%A520-blue)](#requirements)
+[![license](https://img.shields.io/badge/license-TBD-lightgrey)](#license)
 
-| Source pattern | Extracted |
+---
+
+## Why this exists
+
+If you've ever shipped a multi-language React or Next.js app, you've felt at least one of these:
+
+1. **Drift between code and translation files.** Engineers add a new `<Trans localKey="…">…</Trans>` or `t("…", { __default__: "…" })` and forget to update the locale JSON. Translators don't know it exists.
+2. **Orphaned translations.** A screen gets deleted but its keys live forever in the resource file, bloating bundles and confusing translators.
+3. **Inconsistent defaults.** The same key has different fallback strings in different files (`"Close"` here, `"Fermer"` there). When the key gets translated, only one wins — silently.
+4. **Regex extractors miss things.** Template literals, nested JSX, JSX attributes — naive scanners produce noisy or incomplete output.
+
+This tool addresses all four by walking the **Babel AST** (no regex) and producing deterministic, comparable output.
+
+## Main goal
+
+**Give every React/Next.js project a single source of truth for "what translation keys exist in this codebase right now" — and a one-command way to see what's missing or orphaned in any translation resource file.**
+
+The output is plain JSON, language-keyed, sorted, and reproducible — designed to be fed straight into translation tooling, CI checks, or a human translator's workflow.
+
+---
+
+## Features
+
+- **AST-based extraction** via `@babel/parser` — no regex matching, full TypeScript + JSX support.
+- **Wide pattern coverage**: `t("k", { __default__ })`, `t("k") || "fallback"`, bare `t("k")`, and any JSX element with `localKey` / `localeKey` attribute.
+- **Deterministic output.** File order is sorted; conflict resolution is stable across runs.
+- **Diff against resource files.** Find what's missing in either direction, with a single command.
+- **Two-way log + console.** Console gets short, colored output; log files stay plain text with absolute paths for clickability.
+- **Per-run timestamped artifacts.** Every run writes its own JSON + log without overwriting previous results.
+- **Zero production deps.** Devtool only — never bundled into your app. The four runtime deps are Babel (parser/traverse/types) + fast-glob.
+- **TTY-aware coloring** with `NO_COLOR` support and color-stripped log files.
+
+## Commands at a glance
+
+| Command | Purpose |
 |---|---|
-| `t("k", { __default__: "v" })` | `{ "k": "v" }` |
-| `t("k") \|\| "fallback"` | `{ "k": "fallback" }` |
-| `t("k")` (no fallback) | `{ "k": "__missing_default__" }` |
-| `<Trans localKey="k">Text</Trans>` | `{ "k": "Text" }` |
-| `<Trans localKey="x">Hello <strong>world</strong></Trans>` | `{ "x": "Hello <strong>world</strong>" }` |
-| `` <Trans localKey={`a.${slug}.n`}>{name}</Trans> `` | `` { "a.${slug}.n": "__dynamic__" } `` |
+| `yarn extract` | Scan a project's source and write a sorted JSON of every translation key + default value found |
+| `yarn diff` | Compare the extractor's output against a translation resource file; emit two diff JSONs |
+| `yarn help` | Print extractor CLI help |
 
-Matches **any JSX element with a `localKey` or `localeKey` attribute** (so `<Trans>`, `<TransHtml>`, `<TransText>`, or any custom component using either spelling). For `t(...)` it matches any bare `t` identifier — assumed to be the translation function.
+Each command is a one-line yarn script wrapping `tsx`. They can also be invoked directly: `npx tsx src/index.ts` and `npx tsx src/diff.ts`.
 
-Output is sorted alphabetically and deterministic across runs.
+---
+
+## Requirements
+
+- **Node.js ≥ 20** (the script uses native `fs/promises`, `readline/promises`, and ESM)
+- **Yarn 1.x** or any package manager (npm works too — see [Install](#install))
 
 ## Install
 
 ```bash
+git clone https://github.com/your-org/translation-extractor.git
 cd translation-extractor
 yarn install
 ```
 
-## Usage
-
-### From within this folder
-
-```bash
-# Default — scans current dir, writes ./translations.generated.json
-yarn extract
-
-# Scan another project, write to a chosen path
-yarn extract -- --src /path/to/some-app/src --out /path/to/some-app/translations.generated.json --lang en
-```
-
-The `--` after `yarn extract` is **required** so yarn forwards flags to the script instead of consuming them itself.
-
-### Direct invocation with tsx
-
-```bash
-npx tsx src/index.ts --src /path/to/some-app/src --out ./out.json --lang en
-```
-
-### Global command (optional)
-
-After `yarn install` inside the folder, you can link the bin globally:
+To make the `translation-extractor` command available globally:
 
 ```bash
 yarn link
-# now from anywhere:
-translation-extractor --src /path/to/some-app/src --out ./out.json --lang en
+# now from any directory:
+translation-extractor --src /path/to/some/src
 ```
 
-## Options
+---
+
+## Quick start
+
+### Extract every key from a project
+
+```bash
+yarn extract -- --src /path/to/your/app/src
+```
+
+Produces:
+
+```
+output/25_may_03_15_22pm_translation_extractor.json
+logs/25_may_03_15_22pm_translation_extractor.log
+```
+
+### Compare against an existing translation file
+
+```bash
+yarn diff -- --src /path/to/your/app/src --resource ./resources/translations.json
+```
+
+Produces:
+
+```
+diff-output/25_may_03_16_05pm/
+  ├── missing_in_resource.json     ← keys present in code, missing in translation file
+  ├── missing_in_extractor.json    ← keys present in translation file, no longer used in code
+  └── 25_may_03_16_05pm_translation_diff.log
+```
+
+That's the entire workflow.
+
+---
+
+## `yarn extract` — detailed usage
+
+Scans a directory tree for `.ts` / `.tsx` / `.js` / `.jsx` files, parses each with Babel, and writes one JSON containing every key + default value found.
+
+### Patterns matched
+
+| Source pattern | Extracted entry |
+|---|---|
+| `t("k", { __default__: "v" })` | `{ "k": "v" }` |
+| `t("k") \|\| "fallback"` | `{ "k": "fallback" }` |
+| `t("k")` (no fallback) | `{ "k": "__missing_default__" }` |
+| `t("k", { __default__: someVar })` | `{ "k": "__dynamic__" }` |
+| `` t(`a.${slug}.n`) `` | `` { "a.${slug}.n": "__dynamic__" } `` |
+| `<Trans localKey="common.back">Back</Trans>` | `{ "common.back": "Back" }` |
+| `<Trans localKey="x">Hello <strong>world</strong></Trans>` | `{ "x": "Hello <strong>world</strong>" }` |
+| `<Trans localKey={\`a.${slug}.n\`}>{name}</Trans>` | `` { "a.${slug}.n": "__dynamic__" } `` |
+| `<MyCustomTrans localeKey="…">…` | (matches any JSX attribute named `localKey` **or** `localeKey`) |
+
+### Options
 
 | Flag | Default | Behavior |
 |---|---|---|
@@ -63,53 +134,28 @@ translation-extractor --src /path/to/some-app/src --out ./out.json --lang en
 | `--output-dir <path>` | `./output` | Directory for auto-named output JSON |
 | `--log-dir <path>` | `./logs` | Directory for the per-run log file |
 | `--no-log` | `false` | Disable writing the per-run log |
-| `--lang <code>` | `en` | Top-level language key in output |
+| `--lang <code>` | `en` | Top-level language key in the output JSON |
 | `--include-dynamic <bool>` | `true` | Emit dynamic keys with `"__dynamic__"` value |
 | `--include-missing <bool>` | `true` | Emit `"__missing_default__"` when no fallback found |
 | `--fail-on-conflict <bool>` | `false` | Exit code 1 if any duplicate key disagrees |
 | `--pretty <bool>` | `true` | Pretty-print output JSON |
 | `--debug <bool>` | `false` | Verbose per-file logs; also parse files >1 MB |
-| `--help` | | Print help and exit |
+| `--help` / `-h` | | Print help and exit |
 
 Boolean flags accept `--flag`, `--flag=true`, `--flag false`, `--flag=no`, etc.
 
-### Auto-naming and logs
+### Auto-naming
 
-When `--out` is **not** given, output goes to:
-```
-<output-dir>/{timestamp}_translation_extractor.json
-```
+When `--out` is omitted:
 
-Every run also writes a full log (unless `--no-log`) capturing stats, conflicts, and warnings:
 ```
-<log-dir>/{timestamp}_translation_extractor.log
+{output-dir}/{timestamp}_translation_extractor.json
+{log-dir}/{timestamp}_translation_extractor.log
 ```
 
-Timestamp format: `DD_mon_HH_MM_SS{am|pm}` in local time — e.g. `10_may_11_52_30pm`.
+Timestamp format: `DD_mon_HH_MM_SS{am|pm}` in local time (e.g. `10_may_11_52_30pm`).
 
-Both directories are created on demand and are relative to the current working directory.
-
-### Colored output
-
-Console output uses ANSI colors when stdout is a TTY:
-
-- **dim** labels (`Scanned:`, `Parsed:`, …) so values pop
-- **bold** numeric values
-- **green** for "ok" tokens (`kept:`, `[parsed]`, zero conflicts)
-- **yellow** for warnings (`seen:`, `Skipped`, conflict count > 0, `[stat-error]`)
-- **red** for errors (`CONFLICT`, `[parse-error]`, `[fatal]`)
-- **cyan** for filesystem paths
-- **bold magenta** for translation keys in the conflict report
-
-Auto-disabled when piping to a file, in CI, or when `NO_COLOR=1` is set:
-
-```bash
-NO_COLOR=1 yarn extract -- --src ./src
-```
-
-Log files always strip ANSI codes — they stay plain text and grep-friendly.
-
-## Output format
+### Output format
 
 ```json
 {
@@ -123,14 +169,18 @@ Log files always strip ANSI codes — they stay plain text and grep-friendly.
 }
 ```
 
-## Conflicts
+Sorted alphabetically by key. Deterministic across runs (provided the input source tree hasn't changed).
 
-When the same key is used in multiple places with **different** default values, the script:
-1. **Keeps the first** discovered value.
-2. Logs a `CONFLICT` warning to stderr with both file:line locations.
-3. Continues — unless `--fail-on-conflict` is set, in which case it exits 1 after writing output.
+### Conflict handling
+
+When the same key is used in multiple places with **different** default values, the extractor:
+
+1. **Keeps the first** discovered value (in sorted file order, so it's stable across runs).
+2. Logs a `CONFLICT` warning to console + log with both file:line locations.
+3. Continues — unless `--fail-on-conflict` is set, in which case it exits 1 **after** writing output.
 
 Example:
+
 ```
 CONFLICT  common.close
   kept:  "Close"    (src/components/RefundModal.tsx:191)
@@ -139,38 +189,21 @@ CONFLICT  common.close
 
 These usually reflect real translation hygiene bugs in the scanned codebase — fix them at the source.
 
-## Scope
+---
 
-Files scanned: `**/*.{ts,tsx,js,jsx}`
-Ignored: `node_modules`, `.git`, `.next`, `dist`, `build`, `coverage`, `public`, `vendor`, `**/*.generated.*`
-Files larger than 1 MB are skipped unless `--debug` is set.
+## `yarn diff` — detailed usage
 
-## Diff against a translation resource
+Compares the extractor's keys against a translation resource file (e.g. your locale JSON from i18next, react-i18next, or any translation platform export) and emits two JSON files showing what's missing in each direction.
 
-A companion script (`yarn diff`) compares the extractor's keys against an existing translation resource JSON and emits two diff files.
+### How to run
 
-### What it produces
-
-For each run:
-
-```
-diff-output/{timestamp}/
-  ├── missing_in_resource.json    keys in extractor, not in resource (new keys to translate)
-  ├── missing_in_extractor.json   keys in resource, not in extractor (orphaned translations)
-  └── {timestamp}_translation_diff.log
-```
-
-Both JSON files use the same `{ "en": { ... } }` shape as the extractor output, sorted alphabetically.
-
-### Usage
-
-Interactive (prompts for both paths):
+**Interactive** (prompts for both paths):
 
 ```bash
 yarn diff
 ```
 
-Non-interactive (scriptable):
+**Scriptable** (CI / automation):
 
 ```bash
 yarn diff -- \
@@ -180,11 +213,22 @@ yarn diff -- \
 
 `--src` accepts either:
 - a **directory** — runs the extractor in-process against it
-- a **JSON file** — uses it directly (must be in `{ "en": { key: value } }` shape, like an extractor output)
+- a **JSON file** — uses it directly (must be `{ "en": { key: value, … } }` or flat `{ key: value, … }`)
 
-`--resource` is a JSON file. Auto-detects:
-- **Language-wrapped** format (e.g. `{ "en": { ... }, "fr": { ... } }`) — picks the `en` slice
-- **Flat** format (`{ key: value, ... }`) — uses as-is
+`--resource` is a JSON file. The script auto-detects:
+- **Language-wrapped** format (e.g. `{ "en": { … }, "fr": { … } }`) — picks the `en` slice
+- **Flat** format (`{ key: value, … }`) — uses as-is
+
+### What gets produced
+
+```
+diff-output/{timestamp}/
+  ├── missing_in_resource.json   ← keys present in code, missing in resource
+  ├── missing_in_extractor.json  ← keys present in resource, no longer in code
+  └── {timestamp}_translation_diff.log
+```
+
+Both JSON files use the `{ "en": { key: value, … } }` shape — directly drop-in to feed back into translation tooling.
 
 ### Diff rules
 
@@ -192,20 +236,25 @@ yarn diff -- \
 |---|---|---|
 | `"text"` | `"text"` | match — no diff |
 | `"text"` | absent | → `missing_in_resource.json` |
-| `"text"` | `""` (empty) | → `missing_in_resource.json`; empty key listed in log |
+| `"text"` | `""` (empty) | → `missing_in_resource.json`; the empty resource key is **listed in the log** |
 | absent | `"text"` | → `missing_in_extractor.json` |
 | `"__dynamic__"` | anything | skipped entirely; total count logged |
-| `"__missing_default__"` | absent | → `missing_in_resource.json` with that sentinel as the value (signals you need to fix both code and resource) |
+| `"__missing_default__"` | absent | → `missing_in_resource.json` with that sentinel (signals you need to fix both code AND resource) |
 
 ### Example run
 
 ```
 $ yarn diff -- --src ../webapp/src --resource ./resources/AcusoloMobileApp-740aa9.json
 
-[1/2] Webapp source                  (or skipped if --src is given)
-[2/2] Resource file                  (or skipped if --resource is given)
+[translation-diff] run started 2026-05-25T09:00:13.118Z
+[translation-diff] output  /…/diff-output/25_may_03_00_13pm
+[translation-diff] source  /…/webapp/src (directory)
+[translation-diff] resource /…/AcusoloMobileApp-740aa9.json
 
-Loading resource: /.../AcusoloMobileApp-740aa9.json
+Running extractor on: /…/webapp/src
+  scanned 477 files, parsed 476, 1023 keys (40 conflicts)
+
+Loading resource: /…/AcusoloMobileApp-740aa9.json
   picked lang: en  (available: ar, bn, de, en, en-us, es, fr, it, ja, nl, pt)
   keys in resource[en]: 1993
 
@@ -221,16 +270,159 @@ Dynamic skipped      : 101
 Missing in resource  : 100   (in extractor, not in resource)
 Missing in extractor : 1169  (in resource, not in extractor)
 Output dir           : diff-output/25_may_03_00_13pm
+  ├─ missing_in_resource.json
+  ├─ missing_in_extractor.json
+  └─ 25_may_03_00_13pm_translation_diff.log
 ```
 
-The log file uses absolute paths so locations remain clickable when opened later.
+---
 
-## What it doesn't do
+## File scanning
+
+Files included by default:
+
+```
+**/*.{ts,tsx,js,jsx}
+```
+
+Ignored directories:
+
+```
+**/node_modules/**
+**/.git/**
+**/.next/**
+**/dist/**
+**/build/**
+**/coverage/**
+**/public/**
+**/vendor/**
+**/*.generated.*
+```
+
+Files **larger than 1 MB** are skipped unless `--debug` is set. Bigger files are usually generated or minified — parsing them with Babel is slow and almost never produces useful translation keys.
+
+---
+
+## Colored output
+
+Console output uses ANSI colors when stdout is a TTY:
+
+| Color | Meaning |
+|---|---|
+| **dim** | Labels (`Scanned:`, `Parsed:`, …) |
+| **bold** | Numeric values |
+| **green** | Ok states (`kept:`, `[parsed]`, `Conflicts: 0`) |
+| **yellow** | Warnings (`seen:`, non-zero conflict / skipped counts, `[stat-error]`) |
+| **red** | Errors (`CONFLICT`, `[parse-error]`, `[fatal]`) |
+| **cyan** | Filesystem paths |
+| **bold magenta** | Translation keys in conflict reports |
+
+**Auto-disabled** when:
+- Piping to a file or another command
+- Non-TTY environments (CI, scripts)
+- `NO_COLOR=1` is set
+
+```bash
+NO_COLOR=1 yarn extract -- --src ./src
+```
+
+**Log files always strip ANSI codes** — they stay plain text and grep-friendly. They also use absolute paths so they remain clickable when opened later in an IDE.
+
+---
+
+## How it works — design notes
+
+- **Parser:** `@babel/parser` with the `typescript`, `jsx`, `decorators-legacy`, `classProperties`, `objectRestSpread`, `optionalChaining`, `nullishCoalescingOperator`, and `importMeta` plugins.
+- **Traversal:** Three visitor types — `LogicalExpression` (for `t() || "fallback"`), `CallExpression` (for plain `t(...)` calls), `JSXOpeningElement` (for `<… localKey=…>`).
+- **Concurrency:** File I/O and parsing happen in parallel workers (one per CPU). Records are then merged into the central registry **in sorted file order** for deterministic conflict resolution.
+- **Logging:** A custom `LogTee` mirrors `console.*` to a write stream while stripping ANSI codes. It supports a `dual()` helper for emitting different strings to console (colored, short paths) vs log (plain, absolute paths).
+
+Full design plans live in [`docs/plans/`](./docs/plans/).
+
+---
+
+## What it doesn't do (intentionally)
 
 - Doesn't extract `params={{...}}` — only keys and defaults.
-- Doesn't track `useTranslation()` imports — matches `t(...)` by identifier name only.
-- Doesn't parse ICU plurals/selects.
+- Doesn't strictly track `useTranslation()` imports — matches `t(...)` by identifier name only (heuristic). Safe for codebases where `t` is reserved for translation.
+- Doesn't parse ICU plurals/selects in extracted strings.
 - Doesn't watch for changes — single-shot only.
-- Doesn't write to the source files — only the `--out` JSON.
+- Doesn't write to source files — only the configured output JSONs.
 
-See [TRANS_KEY_EXTRACTOR.plan.md](../webapp/.claude/TRANS_KEY_EXTRACTOR.plan.md) for the full design spec.
+If you need any of these, file an issue or open a PR.
+
+---
+
+## Development
+
+Project structure:
+
+```
+translation-extractor/
+├── src/
+│   ├── index.ts        the extractor CLI + runExtraction() programmatic API
+│   └── diff.ts         the diff CLI
+├── bin/
+│   └── translation-extractor.mjs   bin wrapper for `yarn link`
+├── docs/
+│   └── plans/                      design docs
+├── output/                         generated extractor JSONs (gitignored)
+├── logs/                           per-run extractor logs (gitignored)
+├── diff-output/                    per-run diff results (gitignored)
+└── resources/                      input translation files (gitignored by convention)
+```
+
+The two CLIs share `runExtraction()` exported from `index.ts`, so the diff script can run extraction in-process without spawning a subprocess.
+
+### Programmatic API
+
+```ts
+import { runExtraction } from "translation-extractor";
+
+const result = await runExtraction({
+    src: "/path/to/your/app/src",
+    includeDynamic: true,
+    includeMissing: true,
+    debug: false,
+});
+
+console.log(result.entries);      // Array<[key, value]>, sorted
+console.log(result.conflicts);    // Array<Conflict>
+console.log(result.keys);         // number
+```
+
+### Adding a new extraction pattern
+
+1. Identify the AST shape (use [AST Explorer](https://astexplorer.net/) with `@babel/parser`).
+2. Add a visitor in `extractFromFile()` in `src/index.ts`.
+3. Add a row to the patterns table in this README + an example to `docs/plans/01-translation-extractor.plan.md`.
+
+---
+
+## Roadmap
+
+- [ ] Watch mode (`--watch`)
+- [ ] Strict mode that requires `t` to be destructured from `useTranslation()`
+- [ ] ICU plural/select parsing
+- [ ] Glob-pattern excludes via `--exclude`
+- [ ] Optional `params={{…}}` extraction so the diff can flag missing interpolation placeholders
+- [ ] CI mode that posts a markdown summary of the diff (for PR comments)
+- [ ] Publish to npm
+
+If you want any of these, [open an issue](#) or PR.
+
+---
+
+## Contributing
+
+PRs welcome. Please:
+
+1. Run `yarn extract -- --src ./src` on your own codebase first to confirm the change doesn't regress accuracy.
+2. Add or update the relevant plan doc in `docs/plans/`.
+3. Match the existing TypeScript style (no comments unless the why is non-obvious; explicit types where they help readers).
+
+---
+
+## License
+
+TBD — will be set before first public release. Likely MIT or Apache 2.0.
