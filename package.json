@@ -1,0 +1,24 @@
+{
+    "name": "translation-extractor",
+    "version": "0.1.0",
+    "private": true,
+    "description": "AST-based extractor that scans a React/Next.js project for translation keys + default values and emits a single JSON file.",
+    "type": "module",
+    "bin": {
+        "translation-extractor": "./bin/translation-extractor.mjs"
+    },
+    "scripts": {
+        "extract": "tsx src/index.ts",
+        "help": "tsx src/index.ts --help"
+    },
+    "devDependencies": {
+        "@babel/parser": "^7.29.3",
+        "@babel/traverse": "^7.29.0",
+        "@babel/types": "^7.29.0",
+        "@types/babel__traverse": "^7.28.0",
+        "@types/node": "^20.0.0",
+        "fast-glob": "^3.3.3",
+        "tsx": "^4.20.6",
+        "typescript": "^5"
+    }
+}

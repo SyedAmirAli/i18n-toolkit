@@ -1,0 +1,9 @@
+node_modules/
+*.generated.json
+output/
+logs/
+resources/
+.DS_Store
+.idea/
+.vscode/
+*.log
