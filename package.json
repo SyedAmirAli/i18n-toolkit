@@ -9,6 +9,7 @@
     },
     "scripts": {
         "extract": "tsx src/index.ts",
+        "diff": "tsx src/diff.ts",
         "help": "tsx src/index.ts --help"
     },
     "devDependencies": {

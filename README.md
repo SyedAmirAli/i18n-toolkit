@@ -145,6 +145,86 @@ Files scanned: `**/*.{ts,tsx,js,jsx}`
 Ignored: `node_modules`, `.git`, `.next`, `dist`, `build`, `coverage`, `public`, `vendor`, `**/*.generated.*`
 Files larger than 1 MB are skipped unless `--debug` is set.
 
+## Diff against a translation resource
+
+A companion script (`yarn diff`) compares the extractor's keys against an existing translation resource JSON and emits two diff files.
+
+### What it produces
+
+For each run:
+
+```
+diff-output/{timestamp}/
+  ├── missing_in_resource.json    keys in extractor, not in resource (new keys to translate)
+  ├── missing_in_extractor.json   keys in resource, not in extractor (orphaned translations)
+  └── {timestamp}_translation_diff.log
+```
+
+Both JSON files use the same `{ "en": { ... } }` shape as the extractor output, sorted alphabetically.
+
+### Usage
+
+Interactive (prompts for both paths):
+
+```bash
+yarn diff
+```
+
+Non-interactive (scriptable):
+
+```bash
+yarn diff -- \
+  --src /path/to/webapp/src \
+  --resource /path/to/translations.json
+```
+
+`--src` accepts either:
+- a **directory** — runs the extractor in-process against it
+- a **JSON file** — uses it directly (must be in `{ "en": { key: value } }` shape, like an extractor output)
+
+`--resource` is a JSON file. Auto-detects:
+- **Language-wrapped** format (e.g. `{ "en": { ... }, "fr": { ... } }`) — picks the `en` slice
+- **Flat** format (`{ key: value, ... }`) — uses as-is
+
+### Diff rules
+
+| Extractor value | Resource value | Behavior |
+|---|---|---|
+| `"text"` | `"text"` | match — no diff |
+| `"text"` | absent | → `missing_in_resource.json` |
+| `"text"` | `""` (empty) | → `missing_in_resource.json`; empty key listed in log |
+| absent | `"text"` | → `missing_in_extractor.json` |
+| `"__dynamic__"` | anything | skipped entirely; total count logged |
+| `"__missing_default__"` | absent | → `missing_in_resource.json` with that sentinel as the value (signals you need to fix both code and resource) |
+
+### Example run
+
+```
+$ yarn diff -- --src ../webapp/src --resource ./resources/AcusoloMobileApp-740aa9.json
+
+[1/2] Webapp source                  (or skipped if --src is given)
+[2/2] Resource file                  (or skipped if --resource is given)
+
+Loading resource: /.../AcusoloMobileApp-740aa9.json
+  picked lang: en  (available: ar, bn, de, en, en-us, es, fr, it, ja, nl, pt)
+  keys in resource[en]: 1993
+
+Empty-value keys in resource (treated as missing): 2
+  - screens.categoryDetail.title
+  - screens.programmeDetail.title
+
+Skipped from comparison — __dynamic__ keys in extractor: 101
+
+Extractor keys       : 1023
+Resource keys        : 1993
+Dynamic skipped      : 101
+Missing in resource  : 100   (in extractor, not in resource)
+Missing in extractor : 1169  (in resource, not in extractor)
+Output dir           : diff-output/25_may_03_00_13pm
+```
+
+The log file uses absolute paths so locations remain clickable when opened later.
+
 ## What it doesn't do
 
 - Doesn't extract `params={{...}}` — only keys and defaults.

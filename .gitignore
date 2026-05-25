@@ -2,6 +2,7 @@ node_modules/
 *.generated.json
 output/
 logs/
+diff-output/
 resources/
 .DS_Store
 .idea/

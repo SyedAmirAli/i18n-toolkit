@@ -163,8 +163,8 @@ Timestamp format: DD_mon_HH_MM_SSam|pm  (e.g. 10_may_11_52_30pm)
 // Constants / sentinels
 // ---------------------------------------------------------------------------
 
-const DYNAMIC = "__dynamic__";
-const MISSING = "__missing_default__";
+export const DYNAMIC = "__dynamic__";
+export const MISSING = "__missing_default__";
 const MAX_FILE_BYTES = 1_000_000;
 
 // JSX attribute names treated as translation-key carriers. Match any element
@@ -182,7 +182,7 @@ const USE_COLOR = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
 const stripAnsi = (s: string) => s.replace(ANSI_RE, "");
 
-const ansi = {
+export const ansi = {
     reset: USE_COLOR ? "\x1b[0m" : "",
     bold: USE_COLOR ? "\x1b[1m" : "",
     dim: USE_COLOR ? "\x1b[2m" : "",
@@ -194,7 +194,7 @@ const ansi = {
     cyan: USE_COLOR ? "\x1b[36m" : "",
 };
 
-const c = {
+export const c = {
     label: (s: string) => `${ansi.dim}${s}${ansi.reset}`,
     value: (s: string | number) => `${ansi.bold}${s}${ansi.reset}`,
     ok: (s: string | number) => `${ansi.green}${s}${ansi.reset}`,
@@ -209,7 +209,7 @@ const c = {
  * Builds a human-readable timestamp like "10_may_11_52_30pm".
  * Format: DD_mon_HH_MM_SS{am|pm} in local time.
  */
-function formatTimestamp(d: Date = new Date()): string {
+export function formatTimestamp(d: Date = new Date()): string {
     const dd = String(d.getDate()).padStart(2, "0");
     const mon = SHORT_MONTHS[d.getMonth()];
     let h = d.getHours();
@@ -222,7 +222,7 @@ function formatTimestamp(d: Date = new Date()): string {
     return `${dd}_${mon}_${hh}_${mm}_${ss}${ampm}`;
 }
 
-interface LogTee {
+export interface LogTee {
     /**
      * Restores the original console methods and closes the underlying file
      * stream.
@@ -241,7 +241,7 @@ interface LogTee {
  * Tees console.log / console.warn / console.error into a write stream so the
  * file mirrors everything the user sees in the terminal.
  */
-function setupLogTee(stream: WriteStream): LogTee {
+export function setupLogTee(stream: WriteStream): LogTee {
     const origLog = console.log;
     const origWarn = console.warn;
     const origError = console.error;
@@ -287,17 +287,17 @@ const IGNORE_DIRS = [
 // Translation registry
 // ---------------------------------------------------------------------------
 
-interface Location {
+export interface Location {
     file: string;
     line: number;
 }
 
-interface Entry {
+export interface Entry {
     value: string;
     location: Location;
 }
 
-interface Conflict {
+export interface Conflict {
     key: string;
     kept: Entry;
     seen: Entry;
@@ -785,6 +785,140 @@ function extractFromFile(filePath: string, source: string, opts: CliOptions): Ex
 }
 
 // ---------------------------------------------------------------------------
+// Programmatic extraction API — used by main() and external tools (e.g. diff).
+// ---------------------------------------------------------------------------
+
+export interface ExtractionRunOptions {
+    /** Absolute or relative path to the directory to scan. */
+    src: string;
+    /** Emit keys with dynamic templates / dynamic JSX children. Default true. */
+    includeDynamic?: boolean;
+    /** Emit `__missing_default__` for keys with no static fallback. Default true. */
+    includeMissing?: boolean;
+    /** Verbose per-file logs to console.warn / console.log. Default false. */
+    debug?: boolean;
+}
+
+export interface ExtractionRunResult {
+    /** Alphabetically sorted [key, value] pairs after dedupe + first-wins merge. */
+    entries: Array<[string, string]>;
+    /** Conflicts found during the merge — same key with different values. */
+    conflicts: Conflict[];
+    scannedFiles: number;
+    parsedFiles: number;
+    skippedFiles: number;
+    parseErrorFiles: number;
+    keys: number;
+    staticCount: number;
+    dynamicCount: number;
+    missingCount: number;
+}
+
+/**
+ * Pure programmatic extraction: scans the given source directory, parses each
+ * matching file, and returns a deterministic result. Does not write any files
+ * and does not print stats; emits debug warnings via console.* only when
+ * `opts.debug` is true. The caller decides what to do with the result.
+ */
+export async function runExtraction(opts: ExtractionRunOptions): Promise<ExtractionRunResult> {
+    const srcAbs = path.resolve(opts.src);
+    const includeDynamic = opts.includeDynamic !== false;
+    const includeMissing = opts.includeMissing !== false;
+    const debug = opts.debug === true;
+
+    // Shape we pass into extractFromFile — same as CliOptions but only the
+    // fields extractFromFile actually reads.
+    const fileOpts = {
+        includeDynamic,
+        includeMissing,
+        debug,
+    } as unknown as CliOptions;
+
+    const files = await fg(["**/*.{ts,tsx,js,jsx}"], {
+        cwd: srcAbs,
+        absolute: true,
+        ignore: IGNORE_DIRS,
+        dot: false,
+        followSymbolicLinks: false,
+    });
+    files.sort();
+
+    const registry = new Registry();
+    let skippedFiles = 0;
+    let parsedFiles = 0;
+    let parseErrorFiles = 0;
+    const perFileRecords: (ExtractedRecord[] | null)[] = new Array(files.length).fill(null);
+
+    const concurrency = Math.max(1, os.cpus().length);
+    let cursor = 0;
+
+    const worker = async () => {
+        while (true) {
+            const i = cursor++;
+            if (i >= files.length) return;
+            const file = files[i];
+
+            let size: number;
+            try {
+                const st = await fs.stat(file);
+                size = st.size;
+            } catch (err) {
+                if (debug) console.warn(`${c.warn("[stat-error]")} ${c.path(file)}: ${(err as Error).message}`);
+                skippedFiles++;
+                continue;
+            }
+
+            if (size > MAX_FILE_BYTES && !debug) {
+                skippedFiles++;
+                continue;
+            }
+
+            let source: string;
+            try {
+                source = await fs.readFile(file, "utf8");
+            } catch (err) {
+                if (debug) console.warn(`${c.warn("[read-error]")} ${c.path(file)}: ${(err as Error).message}`);
+                skippedFiles++;
+                continue;
+            }
+
+            try {
+                perFileRecords[i] = extractFromFile(file, source, fileOpts);
+                parsedFiles++;
+                if (debug) console.log(`${c.ok("[parsed]")} ${c.path(path.relative(process.cwd(), file))}`);
+            } catch {
+                parseErrorFiles++;
+            }
+        }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+    // Merge in sorted file order — deterministic conflict resolution.
+    for (let i = 0; i < files.length; i++) {
+        const recs = perFileRecords[i];
+        if (!recs) continue;
+        const file = files[i];
+        for (const r of recs) {
+            registry.add(r.key, r.value, { file, line: r.line });
+        }
+    }
+
+    return {
+        entries: registry.entries(),
+        conflicts: registry.conflicts,
+        scannedFiles: files.length,
+        parsedFiles,
+        skippedFiles,
+        parseErrorFiles,
+        keys: registry.size,
+        staticCount: registry.staticCount,
+        dynamicCount: registry.dynamicCount,
+        missingCount: registry.missingCount,
+    };
+}
+
+// ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
@@ -822,83 +956,18 @@ async function main() {
         console.log("");
     }
 
-    const files = await fg(["**/*.{ts,tsx,js,jsx}"], {
-        cwd: srcAbs,
-        absolute: true,
-        ignore: IGNORE_DIRS,
-        dot: false,
-        followSymbolicLinks: false,
+    const result = await runExtraction({
+        src: srcAbs,
+        includeDynamic: opts.includeDynamic,
+        includeMissing: opts.includeMissing,
+        debug: opts.debug,
     });
-
-    // Sort files for deterministic conflict resolution. Without this, "first
-    // wins" depends on which worker finishes first, which is racy.
-    files.sort();
-
-    const registry = new Registry();
-    const stats: ExtractionStats = { parsedFiles: 0, skippedFiles: 0, parseErrorFiles: 0 };
-    const perFileRecords: (ExtractedRecord[] | null)[] = new Array(files.length).fill(null);
-
-    const concurrency = Math.max(1, os.cpus().length);
-    let cursor = 0;
-
-    const worker = async () => {
-        while (true) {
-            const i = cursor++;
-            if (i >= files.length) return;
-            const file = files[i];
-
-            let size: number;
-            try {
-                const st = await fs.stat(file);
-                size = st.size;
-            } catch (err) {
-                if (opts.debug) console.warn(`${c.warn("[stat-error]")} ${c.path(file)}: ${(err as Error).message}`);
-                stats.skippedFiles++;
-                continue;
-            }
-
-            if (size > MAX_FILE_BYTES && !opts.debug) {
-                stats.skippedFiles++;
-                continue;
-            }
-
-            let source: string;
-            try {
-                source = await fs.readFile(file, "utf8");
-            } catch (err) {
-                if (opts.debug) console.warn(`${c.warn("[read-error]")} ${c.path(file)}: ${(err as Error).message}`);
-                stats.skippedFiles++;
-                continue;
-            }
-
-            try {
-                perFileRecords[i] = extractFromFile(file, source, opts);
-                stats.parsedFiles++;
-                if (opts.debug) console.log(`${c.ok("[parsed]")} ${c.path(path.relative(process.cwd(), file))}`);
-            } catch {
-                stats.parseErrorFiles++;
-            }
-        }
-    };
-
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
-
-    // Merge in sorted file order — guarantees deterministic "first wins"
-    // conflict resolution regardless of worker scheduling.
-    for (let i = 0; i < files.length; i++) {
-        const recs = perFileRecords[i];
-        if (!recs) continue;
-        const file = files[i];
-        for (const r of recs) {
-            registry.add(r.key, r.value, { file, line: r.line });
-        }
-    }
 
     // Report conflicts. Console gets short relative paths + color; the log
     // file gets full absolute paths so they're clickable and unambiguous when
     // opened later. Falls back to the standard tee'd console when there is no
     // log file (--no-log).
-    if (registry.conflicts.length > 0) {
+    if (result.conflicts.length > 0) {
         const emit = (consoleLine: string, logLine: string) => {
             if (logTee) logTee.dual(consoleLine, logLine);
             else console.warn(consoleLine);
@@ -907,7 +976,7 @@ async function main() {
         if (logTee) logTee.dual("", "");
         else console.log("");
 
-        for (const conf of registry.conflicts) {
+        for (const conf of result.conflicts) {
             const keptAbs = conf.kept.location.file;
             const seenAbs = conf.seen.location.file;
             const keptRel = path.relative(process.cwd(), keptAbs);
@@ -936,9 +1005,8 @@ async function main() {
     }
 
     // Build the output JSON
-    const entries = registry.entries();
     const langObj: Record<string, string> = {};
-    for (const [k, v] of entries) langObj[k] = v;
+    for (const [k, v] of result.entries) langObj[k] = v;
     const output: Record<string, Record<string, string>> = { [opts.lang]: langObj };
 
     const json = opts.pretty ? JSON.stringify(output, null, 2) + "\n" : JSON.stringify(output);
@@ -947,28 +1015,27 @@ async function main() {
 
     // Stats — labels right-padded to the width of the longest label so the
     // colons line up. Width is computed from only the labels that will print.
-    const total = files.length;
-    const skippedNum = stats.skippedFiles > 0 ? c.warn(stats.skippedFiles) : c.value(stats.skippedFiles);
+    const skippedNum = result.skippedFiles > 0 ? c.warn(result.skippedFiles) : c.value(result.skippedFiles);
     const skipNote =
-        stats.skippedFiles > 0 ? c.label(" (too large or unreadable; rerun with --debug to include)") : "";
+        result.skippedFiles > 0 ? c.label(" (too large or unreadable; rerun with --debug to include)") : "";
     const conflictsNum =
-        registry.conflicts.length > 0 ? c.warn(registry.conflicts.length) : c.ok(registry.conflicts.length);
-    const parseErrorsNum = c.err(stats.parseErrorFiles);
+        result.conflicts.length > 0 ? c.warn(result.conflicts.length) : c.ok(result.conflicts.length);
+    const parseErrorsNum = c.err(result.parseErrorFiles);
 
     const labels = ["Scanned", "Parsed", "Skipped", "Keys", "Conflicts", "Output"];
-    if (stats.parseErrorFiles > 0) labels.push("Parse errors");
+    if (result.parseErrorFiles > 0) labels.push("Parse errors");
     if (logAbs) labels.push("Log");
     const pad = Math.max(...labels.map((l) => l.length));
     const stat = (label: string, value: string) => `${c.label(label.padEnd(pad) + " :")} ${value}`;
 
-    console.log(stat("Scanned", `${c.value(total)} ${c.label("files")}`));
-    console.log(stat("Parsed", c.value(stats.parsedFiles)));
-    if (stats.parseErrorFiles > 0) console.log(stat("Parse errors", parseErrorsNum));
+    console.log(stat("Scanned", `${c.value(result.scannedFiles)} ${c.label("files")}`));
+    console.log(stat("Parsed", c.value(result.parsedFiles)));
+    if (result.parseErrorFiles > 0) console.log(stat("Parse errors", parseErrorsNum));
     console.log(stat("Skipped", `${skippedNum}${skipNote}`));
     console.log(
         stat(
             "Keys",
-            `${c.value(registry.size)}  ${c.label("(static:")} ${c.value(registry.staticCount)}${c.label(", dynamic:")} ${c.value(registry.dynamicCount)}${c.label(", missing:")} ${c.value(registry.missingCount)}${c.label(")")}`
+            `${c.value(result.keys)}  ${c.label("(static:")} ${c.value(result.staticCount)}${c.label(", dynamic:")} ${c.value(result.dynamicCount)}${c.label(", missing:")} ${c.value(result.missingCount)}${c.label(")")}`
         )
     );
     console.log(stat("Conflicts", String(conflictsNum)));
@@ -977,12 +1044,27 @@ async function main() {
 
     if (logTee) await logTee.teardown();
 
-    if (opts.failOnConflict && registry.conflicts.length > 0) {
+    if (opts.failOnConflict && result.conflicts.length > 0) {
         process.exit(1);
     }
 }
 
-main().catch((err) => {
-    console.error(`${ansi.red}${ansi.bold}[fatal]${ansi.reset}`, err);
-    process.exit(1);
-});
+// Only run the CLI when this file is the entry point. Importing it from
+// another script (e.g. diff.ts) will not trigger extraction.
+const isEntry = (() => {
+    try {
+        const entry = process.argv[1];
+        if (!entry) return false;
+        const entryUrl = new URL(`file://${path.resolve(entry)}`).href;
+        return import.meta.url === entryUrl;
+    } catch {
+        return false;
+    }
+})();
+
+if (isEntry) {
+    main().catch((err) => {
+        console.error(`${ansi.red}${ansi.bold}[fatal]${ansi.reset}`, err);
+        process.exit(1);
+    });
+}
