@@ -225,25 +225,39 @@ function humanAge(ms: number): string {
 async function loadLanguages(): Promise<LanguageEntry[]> {
     const text = await fs.readFile(LANGUAGES_JSON_PATH, "utf8");
     const arr = JSON.parse(text) as LanguageEntry[];
-    return arr.filter((l) => l && l.active && l.code && l.code !== SOURCE_LANG);
+    return arr.filter((l) => l && l.active && l.code);
 }
 
-async function promptTargetLanguages(langs: LanguageEntry[]): Promise<LanguageEntry[]> {
-    // Sort alphabetically by name for predictability
-    const sorted = [...langs].sort((a, b) => a.name.localeCompare(b.name));
+async function promptTargetLanguages(allLangs: LanguageEntry[]): Promise<LanguageEntry[]> {
+    // Pin the source language at the top (shown but disabled — it's always in
+    // the output verbatim, you can't pick it as a target). Keep everything
+    // else in the file's natural order. Index rows so the user can see total
+    // count at a glance.
+    const source = allLangs.find((l) => l.code === SOURCE_LANG);
+    const targets = allLangs.filter((l) => l.code !== SOURCE_LANG);
+    const ordered = source ? [source, ...targets] : targets;
+    const idxWidth = String(ordered.length).length;
+
     const selected = await checkbox<string>({
-        message: "Select target languages (type to filter, space to toggle, enter to confirm):",
-        pageSize: 15,
+        message: `Select target languages (${targets.length} available, ${SOURCE_LANG} is the source — space to toggle, enter to submit):`,
+        pageSize: 25,
         loop: false,
         required: true,
-        choices: sorted.map((l) => ({
-            name: `${l.code.padEnd(8)} ${l.name}${l.nativeName && l.nativeName !== l.name ? `  (${l.nativeName})` : ""}`,
-            value: l.code,
-            short: l.code,
-        })),
+        choices: ordered.map((l, i) => {
+            const isSource = l.code === SOURCE_LANG;
+            const native = l.nativeName && l.nativeName !== l.name ? `  (${l.nativeName})` : "";
+            const suffix = isSource ? `  ${C.dim("← source, always in output")}` : "";
+            return {
+                name: `${String(i + 1).padStart(idxWidth)}.  ${l.code.padEnd(8)} ${l.name}${native}${suffix}`,
+                value: l.code,
+                short: l.code,
+                checked: isSource,
+                disabled: isSource ? "(source — always included)" : false,
+            };
+        }),
     });
     const codeSet = new Set(selected);
-    return sorted.filter((l) => codeSet.has(l.code));
+    return targets.filter((l) => codeSet.has(l.code));
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,95 @@
 [
     {
+        "id": "0d6831f1-aa6b-4ab0-94ba-334f4f430373",
+        "code": "en",
+        "name": "English",
+        "nativeName": "English",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.074Z",
+        "updatedAt": "2025-11-24T19:11:08.856Z",
+        "countryCode": "GB"
+    },
+    {
+        "id": "a789ffe4-6f67-4073-bc98-08173855f36f",
+        "code": "bn",
+        "name": "Bengali",
+        "nativeName": "বাংলা",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:02.975Z",
+        "updatedAt": "2025-11-24T19:11:08.780Z",
+        "countryCode": "BD"
+    },
+    {
+        "id": "3510c479-92d6-4bdb-8250-73e7992a6b24",
+        "code": "fr",
+        "name": "French",
+        "nativeName": "Français",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.121Z",
+        "updatedAt": "2025-11-24T19:11:08.900Z",
+        "countryCode": "FR"
+    },
+    {
+        "id": "ec9b3f92-89e7-4fed-8ee4-32027ee60793",
+        "code": "ja",
+        "name": "Japanese",
+        "nativeName": "日本語",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.236Z",
+        "updatedAt": "2025-11-24T19:11:09.020Z",
+        "countryCode": "JP"
+    },
+    {
+        "id": "73d27049-b5d5-4243-a2bf-4ed16e2c0048",
+        "code": "pt",
+        "name": "Portuguese",
+        "nativeName": "Português",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.471Z",
+        "updatedAt": "2025-11-24T19:11:09.296Z",
+        "countryCode": "PT"
+    },
+    {
+        "id": "e5271611-0779-4000-909d-78902ee67ba7",
+        "code": "es",
+        "name": "Spanish",
+        "nativeName": "Español",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.086Z",
+        "updatedAt": "2025-11-24T19:11:08.866Z",
+        "countryCode": "ES"
+    },
+    {
+        "id": "e7b3d1c7-8ce8-406d-ae63-f6d68dd631f5",
+        "code": "de",
+        "name": "German",
+        "nativeName": "Deutsch",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.039Z",
+        "updatedAt": "2025-11-24T19:11:08.837Z",
+        "countryCode": "DE"
+    },
+    {
+        "id": "95ec9b3f-f4ac-4788-8aab-d71308388c34",
+        "code": "ar",
+        "name": "Arabic",
+        "nativeName": "العربية",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:02.931Z",
+        "updatedAt": "2025-11-24T19:11:08.728Z",
+        "countryCode": "SA"
+    },
+    {
+        "id": "7972913c-a94d-4231-b27e-343e7d5fe066",
+        "code": "it",
+        "name": "Italian",
+        "nativeName": "Italiano",
+        "active": true,
+        "createdAt": "2025-11-21T17:21:03.228Z",
+        "updatedAt": "2025-11-24T19:11:09.011Z",
+        "countryCode": "IT"
+    },
+    {
         "id": "54d34ebb-a86f-495a-9f1b-ed2dff9f17b9",
         "code": "zu",
         "name": "Zulu",
