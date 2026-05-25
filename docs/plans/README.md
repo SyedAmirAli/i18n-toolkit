@@ -8,6 +8,7 @@ This folder holds the design documents that guided each CLI in this project. Eac
 |---|---|---|
 | [`01-translation-extractor.plan.md`](./01-translation-extractor.plan.md) | `yarn extract` | The AST-based key extractor: patterns matched, options, output format, conflict handling, traversal architecture, JSX serialization rules. |
 | [`02-translation-diff.plan.md`](./02-translation-diff.plan.md) | `yarn diff` | The diff tool: prompt design, CLI flags, source-kind autodetection (directory vs JSON file), language slice picking, diff rules, and per-run output layout. |
+| [`03-translate.plan.md`](./03-translate.plan.md) | `yarn translate` | The Ollama-backed translator: interactive 3-step flow (input / target languages / model), recent-file suggestions, prompt template, validation, output shape, and the ported UI primitives in `src/lib/ui.ts`. |
 
 ## How to read these
 

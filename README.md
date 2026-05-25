@@ -44,9 +44,34 @@ The output is plain JSON, language-keyed, sorted, and reproducible — designed 
 |---|---|
 | `yarn extract` | Scan a project's source and write a sorted JSON of every translation key + default value found |
 | `yarn diff` | Compare the extractor's output against a translation resource file; emit two diff JSONs |
+| `yarn translate` | Translate extracted English keys into selected target languages via a local Ollama instance |
 | `yarn help` | Print extractor CLI help |
 
-Each command is a one-line yarn script wrapping `tsx`. They can also be invoked directly: `npx tsx src/index.ts` and `npx tsx src/diff.ts`.
+Each command is a one-line yarn script wrapping `tsx`. They can also be invoked directly: `npx tsx src/index.ts`, `npx tsx src/diff.ts`, `npx tsx src/translate.ts`.
+
+## The pipeline
+
+The three commands compose into a natural workflow:
+
+```
+your-app/src/  ──yarn extract──▶  output/…_translation_extractor.json
+                                            │
+                                            ▼
+       resource translations  ──yarn diff──▶  diff-output/…/
+                                                ├─ missing_in_resource.json   ◀──────┐
+                                                └─ missing_in_extractor.json         │
+                                                                                     │
+                                                                  yarn translate ────┘
+                                                                          │
+                                                                          ▼
+                                                      translate-output/…/translation.json
+```
+
+- **`extract`** finds every key in your code.
+- **`diff`** shows what's missing from your translation resource (and what's orphaned).
+- **`translate`** turns the "missing" list into a multi-language JSON via a local LLM.
+
+Each tool's output is a valid input for the next.
 
 ---
 
@@ -277,6 +302,102 @@ Output dir           : diff-output/25_may_03_00_13pm
 
 ---
 
+## `yarn translate` — detailed usage
+
+Interactive script that takes the extractor's English keys and translates them into selected target languages via a local [Ollama](https://ollama.ai) instance. Output is a per-run timestamped directory with one multi-language JSON file.
+
+### Prerequisites
+
+- A running Ollama server reachable at `$OLLAMA_URL` (default `http://172.25.80.1:11434`).
+- At least one model pulled (e.g. `ollama pull gemma4:latest`).
+
+### How to run
+
+```bash
+yarn translate
+```
+
+Walks the user through three interactive steps.
+
+### [Step 1/3] Input
+
+A selector with three sources:
+
+1. **Pick from recent** — the 5 most recent `diff-output/*/missing_in_resource.json` files, each annotated with key count and age (`5m ago`, `2h ago`, …). One-keypress quick pick.
+2. **Paste a JSON file path** — type or paste any path. Validated to exist, end in `.json`, and parse cleanly. Loops on invalid input.
+3. **Paste content inline (multi-line)** — opens a multi-line modal with bracketed-paste support. Enter submits, Shift+Enter inserts a newline.
+
+Auto-detects JSON shape: extractor-style `{ "en": { … } }` uses the `en` slice; flat `{ key: value }` is used as-is.
+
+### [Step 2/3] Target languages
+
+Searchable multi-select checkbox populated from `data/languages.json` (filtered to `active: true`, with `en` excluded since it's the fixed source).
+
+```
+Select target languages (type to filter, space to toggle, enter to confirm):
+> ar       Arabic  (العربية)
+  bn       Bangla  (বাংলা)
+  de       German  (Deutsch)
+  ...
+```
+
+### [Step 3/3] Model
+
+Fetches the running Ollama's installed model list via `GET /api/tags` and shows them in a selector.
+
+### Execution
+
+The script renders the prompt template at `prompt/translation-prompt.md` with the picked languages and source JSON, then streams the response. The terminal shows:
+
+- A `Thinking Process:` section (dim) while the model plans
+- A `Response:` section with **incrementally pretty-printed JSON** — open/close braces, commas, and colons are reflowed live so the streaming JSON reads naturally
+- A sticky status footer with elapsed time, token count, token rate, KB streamed
+
+When done, a summary block prints timings, token counts from Ollama, and the final output paths. The output JSON goes through a defensive normalizer that guarantees every requested language has every input key (missing keys fill in as `""`, never absent).
+
+### Output
+
+```
+translate-output/{timestamp}/
+  ├── translation.json
+  └── {timestamp}_translate.log
+```
+
+Shape:
+
+```json
+{
+  "en": { "common.back": "Back",   "common.cart": "Cart"   },
+  "fr": { "common.back": "Retour", "common.cart": "Panier" },
+  "ar": { "common.back": "رجوع",   "common.cart": "عربة"   }
+}
+```
+
+- Top-level language order: `en` first, then targets in the order you picked them.
+- Inside each language: keys sorted alphabetically.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OLLAMA_URL` | `http://172.25.80.1:11434` | Base URL to your Ollama server |
+| `OLLAMA_TIMEOUT_MS` | `1800000` (30 min) | Total budget per generate request |
+| `NO_COLOR` | _unset_ | Disable ANSI colors |
+
+### Translation rules (enforced by the prompt template)
+
+- Output is JSON only — no fences, no explanation.
+- Every requested language has every input key. Same spelling, same casing.
+- Placeholders are preserved verbatim: `{date}`, `{{name}}`, `%s`, `:id`, `<strong>`, `${slug}`, etc.
+- Brand names, code identifiers, and technical terms are left untranslated.
+- `"__missing_default__"` and `""` pass through every language unchanged — they signal upstream gaps that translation can't fix.
+
+### Validation
+
+After parsing the model's output, the script checks that every expected language is present and every expected key is present in each language. Warnings print in yellow under `⚠ Validation warnings:`. The output JSON is still written — defensive normalization fills any gaps with `""` so the file is always usable.
+
+---
+
 ## File scanning
 
 Files included by default:
@@ -360,19 +481,27 @@ Project structure:
 ```
 translation-extractor/
 ├── src/
-│   ├── index.ts        the extractor CLI + runExtraction() programmatic API
-│   └── diff.ts         the diff CLI
+│   ├── index.ts                    the extractor CLI + runExtraction() programmatic API
+│   ├── diff.ts                     the diff CLI
+│   ├── translate.ts                the Ollama translation CLI
+│   └── lib/
+│       └── ui.ts                   Spinner, StatusFooter, JsonPretty, multilineInput, color helpers
 ├── bin/
 │   └── translation-extractor.mjs   bin wrapper for `yarn link`
+├── prompt/
+│   └── translation-prompt.md       prompt template used by yarn translate
+├── data/
+│   └── languages.json              ISO-coded language list for the translate picker
 ├── docs/
 │   └── plans/                      design docs
 ├── output/                         generated extractor JSONs (gitignored)
 ├── logs/                           per-run extractor logs (gitignored)
 ├── diff-output/                    per-run diff results (gitignored)
+├── translate-output/               per-run translation results (gitignored)
 └── resources/                      input translation files (gitignored by convention)
 ```
 
-The two CLIs share `runExtraction()` exported from `index.ts`, so the diff script can run extraction in-process without spawning a subprocess.
+The three CLIs share `runExtraction()` exported from `index.ts`. `src/lib/ui.ts` is a self-contained terminal-UI primitives module that doesn't depend on the extractor — any future script can use its spinner, sticky footer, streaming JSON pretty-printer, or multi-line paste helper.
 
 ### Programmatic API
 

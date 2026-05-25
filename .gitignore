@@ -3,6 +3,7 @@ node_modules/
 output/
 logs/
 diff-output/
+translate-output/
 resources/
 .DS_Store
 .idea/
